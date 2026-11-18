@@ -8,9 +8,10 @@ Texte: `docs/store/texte.md`. Screenshots: `node vorschau/screenshots.mjs`.
 
 ### Einmalig: Werkzeuge
 
-- [ ] Rust über `rustup` statt Homebrew, mit beiden Zielen:
-      `rustup target add aarch64-apple-darwin x86_64-apple-darwin`
-      (für den universellen Bau, den der Store erwartet).
+- [x] Rust: Homebrew genügt. Die Store-Fassung wird nur für Apple Silicon
+      gebaut (`aarch64-apple-darwin`); Intel-Macs sehen sie im Store nicht.
+      Wer Intel nachrüsten will, braucht `rustup` mit `x86_64-apple-darwin`
+      und im Skript wieder das Ziel `universal-apple-darwin`.
 - [ ] Xcode mit Befehlszeilenwerkzeugen (`xcrun productbuild`, `xcrun altool`).
 
 ### Einmalig: Apple Developer (developer.apple.com)
@@ -64,9 +65,12 @@ Texte: `docs/store/texte.md`. Screenshots: `node vorschau/screenshots.mjs`.
 - [ ] Umgebung setzen und bauen:
       ```bash
       export MAS_TEAM_ID=XXXXXXXXXX
-      export MAS_ZERTIFIKAT_APP="3rd Party Mac Developer Application: Markus Müller (XXXXXXXXXX)"
-      export MAS_ZERTIFIKAT_INSTALLER="3rd Party Mac Developer Installer: Markus Müller (XXXXXXXXXX)"
+      export MAS_ZERTIFIKAT_APP="Apple Distribution: Vorname Nachname (XXXXXXXXXX)"
+      export MAS_ZERTIFIKAT_INSTALLER="3rd Party Mac Developer Installer: Vorname Nachname (XXXXXXXXXX)"
       export MAS_PROVISIONING_PROFIL=~/Downloads/Chefsachen_MAS.provisionprofile
+      # Namen genau so, wie `security find-identity` sie ausgibt
+      # (Schreibweise ohne Umlaute, falls das Zertifikat so heißt).
+      scripts/mac-app-store.sh --probe    # vorab: unsignierter Probebau, ohne Konto
       scripts/mac-app-store.sh            # nur bauen
       scripts/mac-app-store.sh --hochladen # bauen und hochladen
       ```

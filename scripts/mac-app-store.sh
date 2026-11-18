@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Baut die Mac-App-Store-Fassung: universelles .app, signiert für den Store,
+# Baut die Mac-App-Store-Fassung: .app für Apple Silicon, signiert für den Store,
 # verpackt als .pkg. Hochgeladen wird nur mit ausdrücklichem --hochladen.
 #
 # Läuft lokal beim Betreiber und nicht in der CI, weil Zertifikate,
@@ -32,8 +32,7 @@
 # Aufruf:
 #   scripts/mac-app-store.sh              bauen, signieren, verpacken
 #   scripts/mac-app-store.sh --hochladen  dasselbe und zu App Store Connect hochladen
-#   scripts/mac-app-store.sh --probe      unsignierter Probebau nur für die eigene
-#                                         Architektur, ohne Zertifikate; prüft
+#   scripts/mac-app-store.sh --probe      unsignierter Probebau ohne Konto und Zertifikate;
 #                                         Berechtigungen und fehlenden Updater
 
 set -euo pipefail
@@ -125,16 +124,12 @@ if [[ $hochladen -eq 1 ]]; then
   fi
 fi
 
-# Der Store verlangt ein universelles Programm (Apple Silicon und Intel). Der
-# Probebau bleibt bei der eigenen Architektur, damit er ohne zweites
-# Rust-Ziel auskommt.
-if [[ $probe -eq 1 ]]; then
-  ziel="$(rustc -vV | sed -n 's/^host: //p')"
-  ziele=("$ziel")
-else
-  ziel="universal-apple-darwin"
-  ziele=(aarch64-apple-darwin x86_64-apple-darwin)
-fi
+# Nur Apple Silicon: Der Store verlangt keinen universellen Bau, und die
+# Store-Fassung erscheint damit nicht für Intel-Macs (Entscheidung des
+# Betreibers vom 2026-11-18). Das Rust-Ziel ist daher immer arm64, auch beim
+# Probebau.
+ziel="aarch64-apple-darwin"
+ziele=("$ziel")
 sysroot="$(rustc --print sysroot)"
 for t in "${ziele[@]}"; do
   if [[ ! -d "$sysroot/lib/rustlib/$t" ]]; then
