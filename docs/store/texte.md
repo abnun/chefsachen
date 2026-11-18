@@ -26,6 +26,10 @@ selbst schreiben und dabei sicher sein wollen, dass alles stimmt. Ob
 Kleinunternehmer nach § 19 UStG oder regelbesteuert: Die App kennt die
 Pflichtangaben und hilft dir, sie einzuhalten.
 
+STAMMDATEN
+• Kunden und Artikel einmal anlegen und in jedem Beleg wiederverwenden
+• Auf Wunsch eigene Preise je Kunde, auch mit Gültigkeitsdatum
+
 BELEGE
 • Rechnungen, Angebote und Gutschriften mit fortlaufender, lückenloser
   Nummerierung
