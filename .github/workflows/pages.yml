@@ -93,8 +93,8 @@ jobs:
           ersetzungen = [
               ('<span id="release-version">siehe Releases</span>',
                '<span id="release-version">{}</span>'.format(html.escape(os.environ["VERSION"]))),
-              ('<a id="download-primaer" class="download-primaer" href="{}">'.format(latest),
-               '<a id="download-primaer" class="download-primaer" href="{}">'.format(html.escape(os.environ["DMG_URL"], quote=True))),
+              ('<a id="download-mac-direkt" href="{}">'.format(latest),
+               '<a id="download-mac-direkt" href="{}">'.format(html.escape(os.environ["DMG_URL"], quote=True))),
               ('<a id="download-sekundaer" class="download-nebenrangig" href="{}">'.format(latest),
                '<a id="download-sekundaer" class="download-nebenrangig" href="{}">'.format(html.escape(os.environ["EXE_URL"], quote=True))),
           ]
