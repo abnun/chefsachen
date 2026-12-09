@@ -32,6 +32,29 @@ fn runde_division(zaehler: i128, nenner: i128) -> i64 {
     ((2 * zaehler + vorzeichen * nenner) / (2 * nenner)) as i64
 }
 
+/// Der Teil einer Zahlung, der auf das Entgelt ohne Umsatzsteuer entfällt.
+///
+/// Gemeint ist ein Beleg, dessen Brutto- und Nettosumme bekannt sind
+/// (`aufschluesselung`): Die Zahlung wird im Verhältnis `netto : brutto`
+/// aufgeteilt, eine Teilzahlung enthält also anteilig Steuer. Die
+/// Umsatzgrenzen des § 19 UStG bemessen sich nach dem Entgelt ohne Steuer
+/// (Abschn. 19.2 Abs. 2 UStAE), nicht nach dem, was auf dem Konto eingeht.
+///
+/// Ein Beleg ohne Summe (`brutto_cent == 0`) lässt sich nicht aufteilen — dann
+/// gilt der Betrag unverändert. Das Vorzeichen des Belegs spielt keine Rolle:
+/// Brutto und Netto eines Stornos sind beide negativ, ihr Verhältnis bleibt.
+pub fn netto_anteil_cent(betrag_cent: i64, netto_cent: i64, brutto_cent: i64) -> i64 {
+    if brutto_cent == 0 {
+        return betrag_cent;
+    }
+    let (zaehler, nenner) = if brutto_cent < 0 {
+        (-i128::from(betrag_cent) * i128::from(netto_cent), -i128::from(brutto_cent))
+    } else {
+        (i128::from(betrag_cent) * i128::from(netto_cent), i128::from(brutto_cent))
+    };
+    runde_division(zaehler, nenner)
+}
+
 /// Die im Bruttobetrag enthaltene Umsatzsteuer: `round(brutto · s / (100 + s))`.
 pub fn ust_aus_brutto(brutto_cent: i64, satz_prozent: i64) -> i64 {
     if satz_prozent == 0 {
@@ -107,7 +130,42 @@ pub fn positions_netti(positionen: &[(i64, i64)]) -> Vec<i64> {
 
 #[cfg(test)]
 mod tests {
+    // Cent-Beträge als `1_190_00`: die letzten zwei Ziffern sind die Cent. Die
+    // gleichmäßige Gruppierung, die Clippy vorschlägt, wäre hier schwerer lesbar.
+    #![allow(clippy::inconsistent_digit_grouping)]
+
     use super::*;
+
+    /// 1.190 € brutto enthalten 1.000 € netto: Die volle Zahlung zählt mit
+    /// 1.000 €, eine Teilzahlung anteilig.
+    #[test]
+    fn netto_anteil_teilt_die_zahlung_im_verhaeltnis_netto_zu_brutto() {
+        assert_eq!(netto_anteil_cent(1_190_00, 1_000_00, 1_190_00), 1_000_00);
+        assert_eq!(netto_anteil_cent(595_00, 1_000_00, 1_190_00), 500_00);
+    }
+
+    /// Ohne Steuer (Kleinunternehmer-Beleg) ist netto = brutto: nichts ändert sich.
+    #[test]
+    fn netto_anteil_ohne_steuer_laesst_den_betrag_unveraendert() {
+        assert_eq!(netto_anteil_cent(777_77, 1_000_00, 1_000_00), 777_77);
+    }
+
+    /// Erstattungen sind negative Zahlungen und werden genauso aufgeteilt;
+    /// ein Storno-Beleg (Brutto und Netto negativ) ergibt dasselbe Verhältnis.
+    #[test]
+    fn netto_anteil_behandelt_erstattungen_und_stornobelege() {
+        assert_eq!(netto_anteil_cent(-595_00, 1_000_00, 1_190_00), -500_00);
+        assert_eq!(netto_anteil_cent(1_190_00, -1_000_00, -1_190_00), 1_000_00);
+    }
+
+    #[test]
+    fn netto_anteil_rundet_kaufmaennisch_und_faengt_leere_belege_ab() {
+        // 0,01 € von 1,19 € brutto = 0,0084 € netto → 1 ct.
+        assert_eq!(netto_anteil_cent(1, 100, 119), 1);
+        // 1 ct von 3 ct brutto bei 1 ct netto → 0,33 → 0.
+        assert_eq!(netto_anteil_cent(1, 1, 3), 0);
+        assert_eq!(netto_anteil_cent(500_00, 0, 0), 500_00);
+    }
 
     #[test]
     fn beispiel_des_nutzers_95_euro_brutto_bei_19_prozent() {

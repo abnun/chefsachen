@@ -10,7 +10,14 @@
 //! Bemessungsgrundlage ist der nach **vereinnahmten** Entgelten bemessene
 //! Gesamtumsatz (§ 19 Abs. 2 UStG). Maßgeblich ist also, wann Geld geflossen
 //! ist, nicht wann eine Rechnung gestellt wurde. Erstattungen sind negative
-//! Zahlungen und mindern den Umsatz entsprechend.
+//! Zahlungen und mindern den Umsatz entsprechend. Gemessen wird **ohne
+//! Umsatzsteuer**: Das Entgelt ist der Nettobetrag (Abschn. 19.2 Abs. 2 UStAE).
+//! Wer im Vorjahr noch Umsatzsteuer ausgewiesen hat, dessen Zahlungen werden
+//! deshalb vor dem Vergleich um die enthaltene Steuer bereinigt.
+//!
+//! **Überschreiten der 100.000-€-Grenze:** Schon der Zahlungseingang, der die
+//! Grenze reißt, ist in voller Höhe steuerpflichtig, nicht nur der Teil darüber
+//! (Abschn. 19.1 Abs. 2 Satz 4 UStAE). Davor Vereinnahmtes bleibt steuerfrei.
 //!
 //! **Sonderfall Gründungsjahr:** Wer neu gründet, hat kein Vorjahr. Dann tritt
 //! die 25.000-€-Grenze an die Stelle der 100.000-€-Grenze und gilt bereits für
@@ -92,6 +99,33 @@ pub fn grenze_laufendes_jahr_cent(ist_gruendungsjahr: bool) -> i64 {
         GRENZE_VORJAHR_CENT
     } else {
         GRENZE_LAUFENDES_JAHR_CENT
+    }
+}
+
+/// Summe der Entgelte, die wegen der Grenzüberschreitung steuerpflichtig sind.
+///
+/// `entgelte_cent` sind die Zahlungseingänge des laufenden Jahres ohne
+/// Umsatzsteuer, in zeitlicher Reihenfolge. Der Zahlungseingang, mit dem die
+/// Grenze überschritten wird, ist **in voller Höhe** steuerpflichtig — nicht
+/// nur der Teil oberhalb der Grenze (Abschn. 19.1 Abs. 2 Satz 4 UStAE; im
+/// Beispiel der Verwaltung: 80.000 € bisher, ein Kunde zahlt 40.000 € — alle
+/// 40.000 € unterliegen der Regelbesteuerung, nicht nur 20.000 €). Ebenso alles,
+/// was danach eingeht. Was vorher vereinnahmt wurde, bleibt steuerfrei.
+///
+/// Wird die Grenze nicht überschritten, ist das Ergebnis 0.
+pub fn entgelte_ab_ueberschreitung_cent(entgelte_cent: &[i64], grenze_cent: i64) -> i64 {
+    let mut laufend: i64 = 0;
+    let mut ab_index = None;
+    for (i, betrag) in entgelte_cent.iter().enumerate() {
+        laufend = laufend.saturating_add(*betrag);
+        if laufend > grenze_cent {
+            ab_index = Some(i);
+            break;
+        }
+    }
+    match ab_index {
+        Some(i) => entgelte_cent[i..].iter().sum(),
+        None => 0,
     }
 }
 
@@ -185,10 +219,16 @@ const HINWEIS_STEUERBERATUNG: &str =
 /// Leitet aus der Umsatzlage die Hinweise ab, die den Nutzer wirklich betreffen.
 ///
 /// Absteigend nach Dringlichkeit: bereits eingetretene Folgen vor drohenden.
+///
+/// `steuerpflichtig_ab_grenze_cent` ist die Summe der Entgelte ab dem
+/// Zahlungseingang, der die laufende Grenze überschritten hat
+/// (`entgelte_ab_ueberschreitung_cent`). Sie wird nur beim unterjährigen
+/// Wegfall gebraucht und sonst ignoriert.
 pub fn hinweise(
     umsatz_vorjahr_cent: i64,
     umsatz_laufend_cent: i64,
     ist_gruendungsjahr: bool,
+    steuerpflichtig_ab_grenze_cent: i64,
 ) -> Vec<Hinweis> {
     let mut liste = Vec::new();
     let grenze_laufend = grenze_laufendes_jahr_cent(ist_gruendungsjahr);
@@ -241,29 +281,31 @@ pub fn hinweise(
             });
         }
         Statusbefund::EntfallenWegenLaufendemJahr => {
-            let ueberschuss = umsatz_laufend_cent - grenze_laufend;
-            let ust = ust_aus_brutto_cent(ueberschuss, REGELSTEUERSATZ_PROZENT);
+            let grundlage = steuerpflichtig_ab_grenze_cent;
+            let ust = ust_aus_brutto_cent(grundlage, REGELSTEUERSATZ_PROZENT);
             liste.push(Hinweis {
                 stufe: Warnstufe::Ueberschritten,
                 titel: "Die Kleinunternehmerregelung ist unterjährig entfallen".into(),
                 bedeutung: format!(
                     "Der Umsatz dieses Jahres liegt mit {} über der Grenze von {}. Der Status \
-                     endet nicht erst zum Jahreswechsel, sondern mit dem Umsatz, der die Grenze \
-                     reißt: Ab diesem Umsatz fällt Umsatzsteuer an, alle davor liegenden bleiben \
-                     steuerfrei. Auch im nächsten Jahr gilt die Regelung nicht, da der \
-                     Vorjahresumsatz dann über {} liegt.",
+                     endet nicht erst zum Jahreswechsel: Bereits der Zahlungseingang, mit dem \
+                     die Grenze überschritten wurde, ist in voller Höhe umsatzsteuerpflichtig — \
+                     nicht nur der Teil oberhalb der Grenze — und ebenso alles, was danach \
+                     eingeht. Was vorher vereinnahmt wurde, bleibt steuerfrei. Auch im nächsten \
+                     Jahr gilt die Regelung nicht, da der Vorjahresumsatz dann über {} liegt.",
                     euro(umsatz_laufend_cent),
                     euro(grenze_laufend),
                     euro(GRENZE_VORJAHR_CENT)
                 ),
                 finanzielle_folge: Some(Finanzfolge {
-                    grundlage_cent: ueberschuss,
+                    grundlage_cent: grundlage,
                     betrag_cent: ust,
                     erlaeuterung: format!(
-                        "Betroffen sind die {} oberhalb der Grenze. Darin stecken rund {} \
-                         Umsatzsteuer ({} % aus dem Bruttobetrag herausgerechnet) — geschuldet \
+                        "Steuerpflichtig sind der Zahlungseingang, der die Grenze überschritten \
+                         hat, in voller Höhe, und alle späteren: zusammen {}. Darin stecken rund \
+                         {} Umsatzsteuer ({} % aus dem Bruttobetrag herausgerechnet) — geschuldet \
                          auch dann, wenn die Rechnungen ohne Steuerausweis hinausgingen.",
-                        euro(ueberschuss),
+                        euro(grundlage),
                         euro(ust),
                         REGELSTEUERSATZ_PROZENT
                     ),
@@ -295,8 +337,10 @@ pub fn hinweise(
                     titel: format!("Nur noch {} bis zur Grenze dieses Jahres", euro(rest)),
                     bedeutung: format!(
                         "Der Umsatz liegt bei {} von {}. Wird die Grenze überschritten, endet \
-                         die Kleinunternehmerregelung sofort — mit dem Umsatz, der sie reißt, \
-                         nicht erst im nächsten Jahr. Ab da ist jede Leistung steuerpflichtig.",
+                         die Kleinunternehmerregelung sofort — nicht erst im nächsten Jahr. \
+                         Bereits der Zahlungseingang, der die Grenze überschreitet, ist in \
+                         voller Höhe steuerpflichtig, nicht nur der Teil darüber; ab da ist \
+                         jede Leistung steuerpflichtig.",
                         euro(umsatz_laufend_cent),
                         euro(grenze_laufend)
                     ),
@@ -459,14 +503,14 @@ mod tests {
 
     #[test]
     fn ohne_annaeherung_gibt_es_keine_hinweise() {
-        assert!(hinweise(10_000_00, 5_000_00, false).is_empty());
+        assert!(hinweise(10_000_00, 5_000_00, false, 0).is_empty());
     }
 
     /// Der wichtigste Fall für die Planung: Der laufende Umsatz nähert sich der
     /// 25.000-€-Marke, die über das *nächste* Jahr entscheidet.
     #[test]
     fn annaeherung_an_die_folgejahresgrenze_wird_erklaert() {
-        let h = hinweise(0, 21_000_00, false);
+        let h = hinweise(0, 21_000_00, false, 0);
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].stufe, Warnstufe::Annaeherung);
         assert!(h[0].titel.contains("nächsten Jahr"));
@@ -479,7 +523,7 @@ mod tests {
 
     #[test]
     fn entfallener_status_wegen_vorjahr_nennt_die_folgen() {
-        let h = hinweise(30_000_00, 12_000_00, false);
+        let h = hinweise(30_000_00, 12_000_00, false, 0);
         assert_eq!(h.len(), 1);
         assert_eq!(h[0].stufe, Warnstufe::Ueberschritten);
         assert!(h[0].bedeutung.contains("Regelbesteuerung"));
@@ -490,7 +534,7 @@ mod tests {
     /// Der praktisch wichtigste Teil: Wie viel Geld muss zurückgelegt werden.
     #[test]
     fn entfallener_status_beziffert_die_nachzahlung() {
-        let h = hinweise(30_000_00, 12_000_00, false);
+        let h = hinweise(30_000_00, 12_000_00, false, 0);
         let folge = h[0].finanzielle_folge.as_ref().expect("Betrag fehlt");
         assert_eq!(folge.grundlage_cent, 12_000_00);
         assert_eq!(folge.betrag_cent, ust_aus_brutto_cent(12_000_00, 19));
@@ -501,21 +545,55 @@ mod tests {
         );
     }
 
-    /// Beim unterjährigen Wegfall ist nur der Teil oberhalb der Grenze betroffen —
-    /// nicht der gesamte Jahresumsatz.
+    /// Beim unterjährigen Wegfall ist nicht der gesamte Jahresumsatz betroffen,
+    /// aber der grenzüberschreitende Zahlungseingang in voller Höhe — nicht nur
+    /// der Teil oberhalb der Grenze (BMF, Abschn. 19.1 Abs. 2: 80.000 € bisher,
+    /// ein Kunde zahlt 40.000 € → alle 40.000 € sind steuerpflichtig).
     #[test]
-    fn unterjaehriger_wegfall_beziffert_nur_den_ueberschuss() {
-        let h = hinweise(0, 110_000_00, false);
+    fn unterjaehriger_wegfall_beziffert_den_ganzen_grenzueberschreitenden_eingang() {
+        let eingaenge = [80_000_00, 40_000_00];
+        let grundlage = entgelte_ab_ueberschreitung_cent(&eingaenge, GRENZE_LAUFENDES_JAHR_CENT);
+        let h = hinweise(20_000_00, 120_000_00, false, grundlage);
         let folge = h[0].finanzielle_folge.as_ref().expect("Betrag fehlt");
-        assert_eq!(folge.grundlage_cent, 10_000_00, "nur der Teil über 100.000 €");
-        assert_eq!(folge.betrag_cent, ust_aus_brutto_cent(10_000_00, 19));
+        assert_eq!(folge.grundlage_cent, 40_000_00, "der ganze Eingang, nicht nur 20.000 €");
+        assert_eq!(folge.betrag_cent, ust_aus_brutto_cent(40_000_00, 19));
+        assert!(h[0].bedeutung.contains("in voller Höhe"));
+    }
+
+    #[test]
+    fn grundlage_umfasst_den_grenzueberschreitenden_eingang_und_alle_danach() {
+        let g = GRENZE_LAUFENDES_JAHR_CENT;
+        // 60.000 + 30.000 = 90.000 (frei); 15.000 reißt die Grenze (105.000); 5.000 folgt.
+        assert_eq!(
+            entgelte_ab_ueberschreitung_cent(&[60_000_00, 30_000_00, 15_000_00, 5_000_00], g),
+            20_000_00
+        );
+        // Erstattungen nach dem Überschreiten mindern die Grundlage.
+        assert_eq!(
+            entgelte_ab_ueberschreitung_cent(&[90_000_00, 20_000_00, -3_000_00], g),
+            17_000_00
+        );
+    }
+
+    #[test]
+    fn grundlage_ist_null_solange_die_grenze_nicht_ueberschritten_ist() {
+        let g = GRENZE_LAUFENDES_JAHR_CENT;
+        assert_eq!(entgelte_ab_ueberschreitung_cent(&[], g), 0);
+        assert_eq!(entgelte_ab_ueberschreitung_cent(&[60_000_00, 40_000_00], g), 0, "genau 100.000 € ist erlaubt");
+        assert_eq!(entgelte_ab_ueberschreitung_cent(&[60_000_00, 40_000_01], g), 40_000_01);
+    }
+
+    /// Im Gründungsjahr gilt die niedrigere Grenze; dieselbe Regel.
+    #[test]
+    fn grundlage_im_gruendungsjahr_nutzt_die_25000_grenze() {
+        assert_eq!(entgelte_ab_ueberschreitung_cent(&[20_000_00, 8_000_00], GRENZE_VORJAHR_CENT), 8_000_00);
     }
 
     /// Beim unterjährigen Wegfall ist entscheidend, dass frühere Umsätze
     /// steuerfrei bleiben — sonst rechnet der Nutzer das ganze Jahr neu.
     #[test]
     fn unterjaehriger_wegfall_erklaert_die_zeitliche_wirkung() {
-        let h = hinweise(0, 100_000_01, false);
+        let h = hinweise(0, 100_000_01, false, 0);
         assert_eq!(h.len(), 1);
         assert!(h[0].bedeutung.contains("steuerfrei"));
         assert!(h[0].bedeutung.contains("100.000 €"));
@@ -528,7 +606,7 @@ mod tests {
     /// ein „noch 0 € bis zur Grenze" wäre schlicht sinnlos.
     #[test]
     fn ueberschrittene_folgejahresgrenze_wird_als_feststehend_dargestellt() {
-        let h = hinweise(0, 96_000_00, false);
+        let h = hinweise(0, 96_000_00, false, 0);
         let folgejahr = h
             .iter()
             .find(|x| x.titel.contains("nächsten Jahr"))
@@ -550,7 +628,7 @@ mod tests {
     /// später ist die Steuer beim Kunden meist nicht mehr einzutreiben.
     #[test]
     fn vor_der_grenze_wird_zur_ruecklage_geraten() {
-        let h = hinweise(0, 96_000_00, false);
+        let h = hinweise(0, 96_000_00, false, 0);
         let laufend = h.iter().find(|x| x.titel.contains("dieses Jahres")).expect("Hinweis fehlt");
         assert!(laufend.handlung.iter().any(|z| z.contains("zurück")));
         assert!(laufend.handlung.iter().any(|z| z.contains("eigener Tasche")));
@@ -558,7 +636,7 @@ mod tests {
 
     #[test]
     fn im_gruendungsjahr_nennt_der_hinweis_die_niedrigere_grenze() {
-        let h = hinweise(0, 25_000_01, true);
+        let h = hinweise(0, 25_000_01, true, 0);
         assert_eq!(h.len(), 1);
         assert!(h[0].bedeutung.contains("25.000 €"), "war: {}", h[0].bedeutung);
     }
@@ -576,7 +654,7 @@ mod tests {
             (0, 30_000_00, true),
         ];
         for (vorjahr, laufend, gruendung) in lagen {
-            for h in hinweise(vorjahr, laufend, gruendung) {
+            for h in hinweise(vorjahr, laufend, gruendung, 0) {
                 assert!(!h.titel.trim().is_empty(), "Titel fehlt bei {vorjahr}/{laufend}");
                 assert!(!h.bedeutung.trim().is_empty(), "Bedeutung fehlt bei {vorjahr}/{laufend}");
                 assert!(!h.handlung.is_empty(), "Handlung fehlt bei {vorjahr}/{laufend}");
@@ -589,7 +667,7 @@ mod tests {
     /// zweimal dasselbe lesen.
     #[test]
     fn im_gruendungsjahr_gibt_es_keinen_doppelten_hinweis() {
-        let h = hinweise(0, 21_000_00, true);
+        let h = hinweise(0, 21_000_00, true, 0);
         assert_eq!(h.len(), 1, "erwartet genau ein Hinweis, war: {h:?}");
     }
 
@@ -700,7 +778,9 @@ mod muster {
         ];
         for (name, vorjahr, laufend, gruendung) in lagen {
             println!("\n══════ {name} ══════");
-            for h in super::hinweise(vorjahr, laufend, gruendung) {
+            // Beispielwert: ein Eingang von 40.000 € hat die Grenze überschritten.
+            let ab_grenze = if laufend > 100_000_00 || (gruendung && laufend > 25_000_00) { 40_000_00 } else { 0 };
+            for h in super::hinweise(vorjahr, laufend, gruendung, ab_grenze) {
                 println!("\n[{:?}] {}", h.stufe, h.titel);
                 println!("  {}", h.bedeutung);
                 if let Some(f) = &h.finanzielle_folge {

@@ -37,9 +37,10 @@ pub struct Jahresauswertung {
 
 /// Vereinnahmte Zahlungen eines Kalenderjahres, mit Beleg und Kunde.
 ///
-/// Dieselbe Abgrenzung wie in `dashboard::vereinnahmt_im_jahr`: maßgeblich ist
-/// das Zahlungsdatum, nicht das Rechnungsdatum, und Zahlungen zu
-/// soft-gelöschten Belegen bleiben außen vor. Eine Erstattung ist eine
+/// Dieselbe zeitliche Abgrenzung wie in `dashboard::netto_zahlungen_im_jahr`:
+/// maßgeblich ist das Zahlungsdatum, nicht das Rechnungsdatum, und Zahlungen zu
+/// soft-gelöschten Belegen bleiben außen vor. Die Beträge stehen hier unverändert
+/// da, so wie sie eingingen — nur die Umsatzgrenzen rechnen auf netto um. Eine Erstattung ist eine
 /// negative Zahlung auf dieselbe Rechnung und erscheint hier als eigene
 /// Zeile — sie in der Liste zu verschweigen widerspräche der GoBD-Forderung
 /// nach Nachvollziehbarkeit.

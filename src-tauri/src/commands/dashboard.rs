@@ -4,8 +4,8 @@
 #![allow(clippy::inconsistent_digit_grouping)]
 
 use crate::domain::umsatz::{
-    anteil_prozent, grenze_laufendes_jahr_cent, hinweise, statusbefund, warnstufe, Hinweis,
-    Statusbefund, Warnstufe, GRENZE_VORJAHR_CENT,
+    anteil_prozent, entgelte_ab_ueberschreitung_cent, grenze_laufendes_jahr_cent, hinweise,
+    statusbefund, warnstufe, Hinweis, Statusbefund, Warnstufe, GRENZE_VORJAHR_CENT,
 };
 use crate::error::AppResult;
 use serde::Serialize;
@@ -90,28 +90,69 @@ pub struct Dashboard {
     pub letzte_belege: Vec<LetzterBeleg>,
 }
 
-/// Summe der in einem Kalenderjahr vereinnahmten Zahlungen.
+/// Die in einem Kalenderjahr vereinnahmten Zahlungen, einzeln und in zeitlicher
+/// Reihenfolge, **ohne Umsatzsteuer**.
 ///
 /// § 19 Abs. 2 UStG bemisst den Gesamtumsatz nach vereinnahmten Entgelten:
 /// Maßgeblich ist das Zahlungsdatum, nicht das Rechnungsdatum. Erstattungen
-/// sind negative Zahlungen und mindern die Summe dadurch von selbst.
+/// sind negative Zahlungen und mindern die Summe dadurch von selbst. Das
+/// Entgelt ist der Betrag ohne Steuer (Abschn. 19.2 Abs. 2 UStAE): Gehört die
+/// Zahlung zu einem Beleg, der Umsatzsteuer ausweist, zählt nur ihr
+/// Nettoanteil. Bei Kleinunternehmer-Belegen — dem Normalfall — ist netto =
+/// brutto und der Betrag bleibt unverändert.
 ///
 /// Zahlungen zu soft-gelöschten Belegen bleiben außen vor — ein gelöschter
 /// Beleg soll den Umsatz nicht mehr beeinflussen.
-async fn vereinnahmt_im_jahr(pool: &SqlitePool, jahr: i32) -> AppResult<i64> {
+async fn netto_zahlungen_im_jahr(pool: &SqlitePool, jahr: i32) -> AppResult<Vec<i64>> {
     let von = format!("{jahr}-01-01");
     let bis = format!("{jahr}-12-31");
-    let summe: (Option<i64>,) = sqlx::query_as(
-        "SELECT SUM(z.betrag_cent) FROM zahlung z \
+    let zeilen: Vec<(i64, String, String, String, i64)> = sqlx::query_as(
+        "SELECT z.betrag_cent, b.id, b.status, b.kunde_snapshot, b.summe_cent FROM zahlung z \
          JOIN beleg b ON b.id = z.rechnung_id \
          WHERE z.deleted_at IS NULL AND b.deleted_at IS NULL \
-           AND z.datum >= ? AND z.datum <= ?",
+           AND z.datum >= ? AND z.datum <= ? \
+         ORDER BY z.datum, z.created_at, z.id",
     )
     .bind(&von)
     .bind(&bis)
-    .fetch_one(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(summe.0.unwrap_or(0))
+
+    // Pro Beleg nur einmal nachschlagen, ob und wie viel Steuer er enthält.
+    let aktuell_kleinunternehmer = crate::commands::firma::get(pool).await?.kleinunternehmer;
+    let mut netto_je_beleg: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut ergebnis = Vec::with_capacity(zeilen.len());
+    for (betrag_cent, beleg_id, status, snapshot, summe_cent) in zeilen {
+        let kleinunternehmer = if status == "entwurf" {
+            aktuell_kleinunternehmer
+        } else {
+            crate::commands::belege::snapshot_kleinunternehmer(&snapshot)
+        };
+        if kleinunternehmer {
+            ergebnis.push(betrag_cent);
+            continue;
+        }
+        let netto_summe = match netto_je_beleg.get(&beleg_id) {
+            Some(netto) => *netto,
+            None => {
+                let positionen: Vec<(i64, i64)> = sqlx::query_as(
+                    "SELECT ust_satz_prozent, positionssumme_cent FROM belegposition \
+                     WHERE beleg_id = ? AND deleted_at IS NULL",
+                )
+                .bind(&beleg_id)
+                .fetch_all(pool)
+                .await?;
+                let netto: i64 = crate::domain::steuer::aufschluesselung(&positionen)
+                    .iter()
+                    .map(|z| z.netto_cent)
+                    .sum();
+                netto_je_beleg.insert(beleg_id.clone(), netto);
+                netto
+            }
+        };
+        ergebnis.push(crate::domain::steuer::netto_anteil_cent(betrag_cent, netto_summe, summe_cent));
+    }
+    Ok(ergebnis)
 }
 
 fn grenze_bilden(umsatz_cent: i64, grenze_cent: i64) -> Grenze {
@@ -130,8 +171,9 @@ fn tage_bis(heute: chrono::NaiveDate, ziel: chrono::NaiveDate) -> i64 {
 
 pub async fn laden(pool: &SqlitePool, heute: chrono::NaiveDate) -> AppResult<Dashboard> {
     let jahr = heute.format("%Y").to_string().parse::<i32>().unwrap_or(1970);
-    let umsatz_laufendes_jahr_cent = vereinnahmt_im_jahr(pool, jahr).await?;
-    let umsatz_vorjahr_cent = vereinnahmt_im_jahr(pool, jahr - 1).await?;
+    let zahlungen_laufend = netto_zahlungen_im_jahr(pool, jahr).await?;
+    let umsatz_laufendes_jahr_cent: i64 = zahlungen_laufend.iter().sum();
+    let umsatz_vorjahr_cent: i64 = netto_zahlungen_im_jahr(pool, jahr - 1).await?.iter().sum();
 
     let firma = crate::commands::firma::get(pool).await?;
     // Ohne Angabe wird der Regelfall angenommen: ein Vorjahr existiert.
@@ -149,7 +191,15 @@ pub async fn laden(pool: &SqlitePool, heute: chrono::NaiveDate) -> AppResult<Das
             vorjahr_gegen_vorjahresgrenze: grenze_bilden(umsatz_vorjahr_cent, GRENZE_VORJAHR_CENT),
             befund: statusbefund(umsatz_vorjahr_cent, umsatz_laufendes_jahr_cent, ist_gruendungsjahr),
             ist_gruendungsjahr,
-            hinweise: hinweise(umsatz_vorjahr_cent, umsatz_laufendes_jahr_cent, ist_gruendungsjahr),
+            hinweise: hinweise(
+                umsatz_vorjahr_cent,
+                umsatz_laufendes_jahr_cent,
+                ist_gruendungsjahr,
+                entgelte_ab_ueberschreitung_cent(
+                    &zahlungen_laufend,
+                    grenze_laufendes_jahr_cent(ist_gruendungsjahr),
+                ),
+            ),
         })
     } else {
         None
@@ -314,6 +364,63 @@ mod tests {
 
         let d = laden(&pool, tag("2026-06-01")).await.unwrap();
         assert_eq!(d.umsatz_laufendes_jahr_cent, 3_000_00);
+    }
+
+    /// Die Umsatzgrenzen bemessen sich nach dem Entgelt ohne Umsatzsteuer. Eine
+    /// Zahlung auf einen Beleg, der Steuer ausweist (etwa aus einem Jahr in
+    /// Regelbesteuerung), zählt deshalb nur mit ihrem Nettoanteil.
+    #[tokio::test]
+    async fn zahlung_auf_beleg_mit_umsatzsteuer_zaehlt_netto() {
+        let (_dir, pool) = test_pool().await;
+        sqlx::query("UPDATE firma SET kleinunternehmer = 0").execute(&pool).await.unwrap();
+        let rechnung = rechnung_stellen(&pool, 1_190_00, "2026-02-01").await;
+        zahlen(&pool, &rechnung, 1_190_00, "2026-02-05").await;
+        sqlx::query("UPDATE firma SET kleinunternehmer = 1").execute(&pool).await.unwrap();
+
+        let d = laden(&pool, tag("2026-06-01")).await.unwrap();
+        assert_eq!(d.umsatz_laufendes_jahr_cent, 1_000_00, "1.190 € brutto = 1.000 € netto");
+    }
+
+    /// Eine Teilzahlung enthält anteilig Steuer.
+    #[tokio::test]
+    async fn teilzahlung_auf_beleg_mit_umsatzsteuer_zaehlt_anteilig_netto() {
+        let (_dir, pool) = test_pool().await;
+        sqlx::query("UPDATE firma SET kleinunternehmer = 0").execute(&pool).await.unwrap();
+        let rechnung = rechnung_stellen(&pool, 1_190_00, "2026-02-01").await;
+        zahlen(&pool, &rechnung, 595_00, "2026-02-05").await;
+        sqlx::query("UPDATE firma SET kleinunternehmer = 1").execute(&pool).await.unwrap();
+
+        let d = laden(&pool, tag("2026-06-01")).await.unwrap();
+        assert_eq!(d.umsatz_laufendes_jahr_cent, 500_00);
+    }
+
+    /// Kleinunternehmer-Belege weisen keine Steuer aus: Der Betrag zählt voll.
+    #[tokio::test]
+    async fn zahlung_auf_kleinunternehmer_beleg_zaehlt_voll() {
+        let (_dir, pool) = test_pool().await;
+        let rechnung = rechnung_stellen(&pool, 1_190_00, "2026-02-01").await;
+        zahlen(&pool, &rechnung, 1_190_00, "2026-02-05").await;
+
+        let d = laden(&pool, tag("2026-06-01")).await.unwrap();
+        assert_eq!(d.umsatz_laufendes_jahr_cent, 1_190_00);
+    }
+
+    /// BMF-Beispiel (Abschn. 19.1 Abs. 2 UStAE): 80.000 € bisher, ein Kunde zahlt
+    /// 40.000 €. Der ganze Eingang ist steuerpflichtig — nicht nur die 20.000 €
+    /// oberhalb der Grenze.
+    #[tokio::test]
+    async fn grenzueberschreitender_eingang_ist_in_voller_hoehe_steuerpflichtig() {
+        let (_dir, pool) = test_pool().await;
+        let erste = rechnung_stellen(&pool, 80_000_00, "2026-02-01").await;
+        zahlen(&pool, &erste, 80_000_00, "2026-02-10").await;
+        let zweite = rechnung_stellen(&pool, 40_000_00, "2026-03-01").await;
+        zahlen(&pool, &zweite, 40_000_00, "2026-03-10").await;
+
+        let d = laden(&pool, tag("2026-06-01")).await.unwrap();
+        let grenzen = d.umsatzgrenzen.expect("Kleinunternehmer hat Grenzen");
+        assert_eq!(grenzen.befund, Statusbefund::EntfallenWegenLaufendemJahr);
+        let folge = grenzen.hinweise[0].finanzielle_folge.as_ref().expect("Betrag fehlt");
+        assert_eq!(folge.grundlage_cent, 40_000_00, "der ganze Eingang, nicht nur 20.000 €");
     }
 
     /// Legt eine festgeschriebene kaufmännische Gutschrift über `betrag_cent`

@@ -371,6 +371,16 @@ pub async fn list(
     Ok(belege.into_iter().map(mit_snapshot_name).map(mit_zahlungsstand).collect())
 }
 
+/// Steuermodus eines gestellten Belegs aus dem eingefrorenen Snapshot. Fehlt das
+/// Flag, stammt der Beleg aus der Zeit vor seiner Einführung — damals gab es
+/// nur Kleinunternehmer-Belege.
+pub(crate) fn snapshot_kleinunternehmer(snapshot: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(snapshot)
+        .ok()
+        .and_then(|s| s["firma"]["kleinunternehmer"].as_bool())
+        .unwrap_or(true)
+}
+
 pub async fn get(pool: &SqlitePool, id: String) -> AppResult<BelegDetail> {
     let beleg = lade_beleg(pool, &id).await?;
     let positionen: Vec<Belegposition> = sqlx::query_as(
@@ -391,10 +401,7 @@ pub async fn get(pool: &SqlitePool, id: String) -> AppResult<BelegDetail> {
     let kleinunternehmer = if beleg.status == "entwurf" {
         crate::commands::firma::get(pool).await?.kleinunternehmer
     } else {
-        serde_json::from_str::<serde_json::Value>(&beleg.kunde_snapshot)
-            .ok()
-            .and_then(|s| s["firma"]["kleinunternehmer"].as_bool())
-            .unwrap_or(true)
+        snapshot_kleinunternehmer(&beleg.kunde_snapshot)
     };
     let steuerzeilen = if kleinunternehmer {
         Vec::new()
