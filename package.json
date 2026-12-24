@@ -1,9 +1,9 @@
 {
   "name": "chefsachen",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Rechnungen, Angebote und E-Rechnungen für Kleinunternehmer und Regelbesteuerte",
-  "author": "Markus Müller <abnun@gmx.de>",
+  "author": "Markus Müller <markus.mu@web.de>",
   "license": "MIT",
   "type": "module",
   "scripts": {

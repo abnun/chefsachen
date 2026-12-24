@@ -1,8 +1,8 @@
 [package]
 name = "chefsachen"
-version = "2.0.0"
+version = "2.0.1"
 description = "Rechnungen, Angebote und E-Rechnungen für Kleinunternehmer und Regelbesteuerte"
-authors = ["Markus Müller <abnun@gmx.de>"]
+authors = ["Markus Müller <markus.mu@web.de>"]
 license = "MIT"
 readme = "../README.md"
 publish = false
