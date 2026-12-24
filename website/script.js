@@ -19,6 +19,7 @@ function hervorheben(os) {
 
   const primaerHref = primaer.href;
   primaer.href = sekundaer.href;
+  primaer.classList.remove("abzeichen");
   primaer.textContent = "Für Windows herunterladen";
   sekundaer.href = primaerHref;
   sekundaer.textContent = "Im Mac App Store laden";

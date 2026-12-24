@@ -266,6 +266,25 @@ header p:has(> .download-nebenrangig) {
     0 18px 32px -12px rgb(var(--schatten-farbe) / 0.45);
 }
 
+/* Das offizielle Abzeichen von Apple ersetzt den Textknopf. Es bleibt
+   unverändert (Apples Richtlinie), deshalb ohne eigenen Hintergrund, Rand und
+   Schatten; nur die Höhe wird festgelegt. */
+.download-primaer.abzeichen,
+.download-primaer.abzeichen:hover {
+  background: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+  border-radius: 0;
+}
+
+.download-primaer.abzeichen img {
+  display: block;
+  height: 3rem;
+  width: auto;
+}
+
 .download-nebenrangig {
   background: transparent;
   color: var(--tinte);
