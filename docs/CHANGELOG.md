@@ -24,6 +24,11 @@ Deshalb hier in der Sprache der Anwender, nicht in der der Commits.
   Zahlungseingang steuerpflichtig, der die Grenze reißt, und zwar in voller Höhe, nicht
   nur der Teil darüber. Der Hinweis und die geschätzte Rücklage rechnen jetzt so.
 
+**Mac**
+
+- Die Produktseite im Mac App Store nennt jetzt Deutsch als Sprache statt Englisch. Menüs
+  und Dialoge des Systems (Kopieren, Einsetzen, Öffnen, Sichern) erscheinen auf Deutsch.
+
 **Unterstützen**
 
 - Neben PayPal gibt es jetzt auch Buy Me a Coffee, in der Erinnerung und unter

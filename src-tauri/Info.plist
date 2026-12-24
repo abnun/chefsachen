@@ -10,9 +10,22 @@
   LSApplicationCategoryType: Pflicht für den Mac App Store; Tauri leitet ihn
   zwar aus bundle.category ab, hier steht er ausdrücklich, damit er nicht von
   einer Überlagerung abhängt.
+
+  CFBundleDevelopmentRegion / CFBundleLocalizations: Die Sprachangabe auf der
+  Produktseite im Mac App Store liest Apple aus dem Programm, nicht aus App Store
+  Connect (dort steht die Primärsprache nur für die Texte der Seite). Ohne diese
+  Einträge gilt „en", und der Store zeigt „English", obwohl die Oberfläche
+  deutsch ist. Mit „de" bekommen auch Menüs und Dialoge des Systems (Kopieren,
+  Einsetzen, Öffnen, Sichern) deutsche Beschriftungen.
 -->
 <plist version="1.0">
 <dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>de</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>de</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>LSApplicationCategoryType</key>
